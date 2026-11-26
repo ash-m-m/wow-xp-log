@@ -46,19 +46,42 @@ local function questXP()
     return total
 end
 
-local function snap(ev, levelOverride)
-    XPLogDB = XPLogDB or {}
-    XPLogDB.entries = XPLogDB.entries or {}
-    local e = {
-        t = time(),
-        ev = ev,
-        level = levelOverride or UnitLevel("player"),
-        xp = levelOverride and 0 or UnitXP("player"),
-        max = (not levelOverride) and UnitXPMax("player") or nil, -- XPMax can lag on level-up
+-- Last good reading. On a real logout the game has already cleared XP data
+-- (UnitXPMax returns 0) by PLAYER_LOGOUT, so snapshots fall back to this.
+local last
+
+local function refresh()
+    local max = UnitXPMax("player")
+    if not max or max <= 0 then return false end
+    last = {
+        level = UnitLevel("player"),
+        xp = UnitXP("player"),
+        max = max,
         rested = GetXPExhaustion and GetXPExhaustion() or 0,
         questXP = questXP(),
         zone = GetZoneText and GetZoneText() or nil,
     }
+    return true
+end
+
+local function snap(ev, levelOverride)
+    XPLogDB = XPLogDB or {}
+    XPLogDB.entries = XPLogDB.entries or {}
+    local e = { t = time(), ev = ev }
+    if levelOverride then
+        -- XPMax can lag on level-up, so record the new level only.
+        e.level, e.xp = levelOverride, 0
+        e.rested = GetXPExhaustion and GetXPExhaustion() or 0
+        e.zone = GetZoneText and GetZoneText() or nil
+    else
+        local live = refresh()
+        if last then
+            for k, v in pairs(last) do e[k] = v end
+            if not live then e.cached = true end -- values from the last good reading
+        else
+            e.level = UnitLevel("player")
+        end
+    end
     if played then
         local d = math.floor(GetTime() - playedAt)
         e.played = played + d
@@ -75,6 +98,12 @@ f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:RegisterEvent("PLAYER_LEVEL_UP")
 f:RegisterEvent("TIME_PLAYED_MSG")
 f:RegisterEvent("PLAYER_LOGOUT")
+-- Keep the cached reading fresh while playing.
+f:RegisterEvent("PLAYER_XP_UPDATE")
+f:RegisterEvent("UPDATE_EXHAUSTION")
+f:RegisterEvent("QUEST_LOG_UPDATE")
+f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+f:RegisterEvent("PLAYER_LEAVING_WORLD")
 
 local entered = false
 f:SetScript("OnEvent", function(_, event, a1, a2)
@@ -100,6 +129,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
         snap("levelup", a1)
     elseif event == "PLAYER_LOGOUT" then
         snap("logout")
+    elseif entered then
+        refresh()
     end
 end)
 
@@ -107,5 +138,5 @@ SLASH_XPLOG1 = "/xplog"
 SlashCmdList.XPLOG = function()
     local e = snap("mark")
     print(string.format("|cff8ee6deXPLog|r marked: %d %d/%d, rested %d. /reload to write it to disk.",
-        e.level, e.xp, e.max, e.rested or 0))
+        e.level or 0, e.xp or 0, e.max or 0, e.rested or 0))
 end
