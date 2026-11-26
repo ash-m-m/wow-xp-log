@@ -1,0 +1,7 @@
+## Interface: 120100, 16001, 20505, 20506, 70006
+## Title: XPLog
+## Notes: Writes an XP snapshot (level, XP, rested, quest XP, /played) on login, level-up and logout/reload.
+## Version: 1.0
+## SavedVariablesPerCharacter: XPLogDB
+
+XPLog.lua
